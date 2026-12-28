@@ -13,6 +13,8 @@ endif()
 add_executable(project-07
   src/main.cpp
   src/AdvectionDiffusionReaction.cpp
-  src/SimulationParameters.cpp)
+  src/ADROperator.cpp
+  src/SimulationParameters.cpp
+  include/ADROperator.hpp)
 target_include_directories(project-07 PRIVATE include)
 deal_ii_setup_target(project-07)

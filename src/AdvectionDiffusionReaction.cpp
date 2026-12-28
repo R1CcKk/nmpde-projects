@@ -144,7 +144,8 @@ void AdvectionDiffusionReaction::setup_matrix_free() {
   pcout << "\nInitializing MatrixFree data and distributed vectors\n";
   MatrixFree<dim, double>::AdditionalData options;
   options.tasks_parallel_scheme = MatrixFree<dim, double>::AdditionalData::none;
-  options.mapping_update_flags = update_gradients | update_JxW_values;
+  options.mapping_update_flags = update_values | update_gradients |
+                                 update_JxW_values | update_quadrature_points;
   matrix_free.reinit(mapping, dof_handler, homogeneous_constraints,
                      QGauss<1>(fe.degree + 1), options);
   matrix_free.initialize_dof_vector(solution);

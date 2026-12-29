@@ -9,6 +9,7 @@
 #include <deal.II/matrix_free/tools.h>
 
 #include <cmath>
+#include <limits>
 
 using namespace dealii;
 
@@ -101,13 +102,19 @@ void ADROperator<dim, fe_degree, Number>::local_apply(
 
 /**
  * @details Evaluates solution values and gradients via sum-factorization,
- * applies the diffusion, advection, and reaction coefficients at each
- * quadrature point, and integrates against the test functions.
+ * applies the diffusion, advection, and reaction coefficients (approximating
+ * @f$\nabla \cdot \boldsymbol{\beta}@f$ via centered finite differences) at
+ * each quadrature point, and integrates against the test functions.
  */
 template <int dim, int fe_degree, typename Number>
 void ADROperator<dim, fe_degree, Number>::local_apply_cell(
     FEEvaluation<dim, fe_degree, fe_degree + 1, 1, Number>& fe_values) const {
   fe_values.evaluate(EvaluationFlags::values | EvaluationFlags::gradients);
+
+  const Number eps = std::cbrt(std::numeric_limits<Number>::epsilon());
+  const auto eps_vec = make_vectorized_array<Number>(eps);
+  const auto inv_two_eps_vec =
+      make_vectorized_array<Number>(static_cast<Number>(0.5) / eps);
 
   for (const unsigned int q : fe_values.quadrature_point_indices()) {
     const auto x_q = fe_values.quadrature_point(q);
@@ -116,8 +123,11 @@ void ADROperator<dim, fe_degree, Number>::local_apply_cell(
      * quadrature loop prevents compiler inlining and does not maximize
      * matrix-free throughput. */
     const auto mu_loc = mu_func(x_q);
-    const auto gamma_loc = gamma_func(x_q);
     const auto beta_loc = beta_func(x_q);
+    const auto gamma_loc = gamma_func(x_q);
+
+    const auto div_beta_loc =
+        beta_func(x_q).divergence(eps_vec, inv_two_eps_vec);
 
     const auto u = fe_values.get_value(q);
     const auto grad_u = fe_values.get_gradient(q);
@@ -125,8 +135,10 @@ void ADROperator<dim, fe_degree, Number>::local_apply_cell(
     // Diffusion term tested against grad(v): mu * grad(u).
     fe_values.submit_gradient(mu_loc * grad_u, q);
 
-    // Advection and reaction terms tested against v: (beta . grad(u)) + gamma * u.
-    fe_values.submit_value(scalar_product(beta_loc, grad_u) + gamma_loc * u, q);
+    // Advection and conservative reaction terms tested against v:
+    // (beta . grad(u)) + (gamma + div(beta)) * u.
+    fe_values.submit_value(
+        scalar_product(beta_loc, grad_u) + (gamma_loc + div_beta_loc) * u, q);
   }
 
   fe_values.integrate(EvaluationFlags::values | EvaluationFlags::gradients);

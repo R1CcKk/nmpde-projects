@@ -1,15 +1,35 @@
+#include <deal.II/base/mpi.h>
+#include <deal.II/base/point.h>
+#include <deal.II/base/tensor.h>
+
 #include <exception>
 #include <iostream>
 
 #include "AdvectionDiffusionReaction.hpp"
 #include "SimulationParameters.hpp"
 
-/**
- * @brief Initialize MPI and run the problem on all participating ranks.
- * @param argc Number of command-line arguments.
- * @param argv Command-line arguments, with an optional parameter file path.
- * @return Zero on success, or a nonzero status on failure.
- */
+template <int dim>
+void run_problem(const SimulationParameters& parameters) {
+  const auto mu = [](const dealii::Point<dim>& /*p*/) { return 1.0; };
+  const auto beta = [](const dealii::Point<dim>& /*p*/) {
+    dealii::Tensor<1, dim> b;
+    b[0] = 1.0;
+    return b;
+  };
+  const auto div_beta = [](const dealii::Point<dim>& /*p*/) { return 0.0; };
+  const auto gamma = [](const dealii::Point<dim>& /*p*/) { return 1.0; };
+  const auto f = [](const dealii::Point<dim>& /*p*/) { return 1.0; };
+  const auto g = [](const dealii::Point<dim>& /*p*/) { return 0.0; };
+  const auto h = [](const dealii::Point<dim>& /*p*/) { return 0.0; };
+
+  AdvectionDiffusionReaction<dim> problem(MPI_COMM_WORLD, parameters, mu, beta,
+                                          div_beta, gamma, f, g, h);
+  problem.setup();
+  problem.assemble();
+  problem.solve();
+  problem.output();
+}
+
 int main(int argc, char* argv[]) {
   dealii::Utilities::MPI::MPI_InitFinalize mpi(argc, argv, 1);
 
@@ -27,8 +47,11 @@ int main(int argc, char* argv[]) {
       parameters.read_input(argv[1]);
     }
 
-    AdvectionDiffusionReaction problem(MPI_COMM_WORLD, parameters);
-    problem.run();
+    if (parameters.dimension == 2) {
+      run_problem<2>(parameters);
+    } else {
+      run_problem<3>(parameters);
+    }
   } catch (const std::exception& exception) {
     std::cerr << "Rank " << rank << ": " << exception.what() << '\n';
     MPI_Abort(MPI_COMM_WORLD, 1);

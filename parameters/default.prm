@@ -1,3 +1,4 @@
+set Dimension           = 2
 set Degree              = 2
 set Global refinements  = 3
 set Write visualization = true

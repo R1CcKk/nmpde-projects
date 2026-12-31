@@ -5,8 +5,8 @@
 
 /** Runtime settings read from a deal.II parameter file. */
 struct SimulationParameters {
-  unsigned int dimension = 2;
-  unsigned int degree = 2;
+  const unsigned int dimension = 2;
+  const unsigned int degree = 2;
   unsigned int global_refinements = 3;
   bool write_visualization = true;
 

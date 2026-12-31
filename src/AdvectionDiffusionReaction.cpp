@@ -1,57 +1,5 @@
 #include "AdvectionDiffusionReaction.hpp"
 
-#include <deal.II/base/function_lib.h>
-#include <deal.II/dofs/dof_tools.h>
-#include <deal.II/fe/fe_values.h>
-#include <deal.II/grid/grid_generator.h>
-#include <deal.II/grid/grid_tools.h>
-#include <deal.II/lac/dynamic_sparsity_pattern.h>
-#include <deal.II/lac/full_matrix.h>
-#include <deal.II/lac/solver_control.h>
-#include <deal.II/lac/solver_gmres.h>
-#include <deal.II/lac/sparsity_tools.h>
-#include <deal.II/lac/trilinos_precondition.h>
-#include <deal.II/lac/vector.h>
-#include <deal.II/numerics/data_out.h>
-
-#include <filesystem>
-#include <iostream>
-#include <vector>
-
-using namespace dealii;
-
-namespace {
-constexpr types::boundary_id dirichlet_boundary_id = 0;
-}  // namespace
-
-template <int dim>
-AdvectionDiffusionReaction<dim>::AdvectionDiffusionReaction(
-    const MPI_Comm communicator, const SimulationParameters& parameters,
-    const std::function<double(const Point<dim>&)>& mu_,
-    const std::function<Tensor<1, dim>(const Point<dim>&)>& beta_,
-    const std::function<double(const Point<dim>&)>& div_beta_,
-    const std::function<double(const Point<dim>&)>& gamma_,
-    const std::function<double(const Point<dim>&)>& f_,
-    const std::function<double(const Point<dim>&)>& g_,
-    const std::function<double(const Point<dim>&)>& h_)
-    : communicator(communicator),
-      mpi_size(Utilities::MPI::n_mpi_processes(communicator)),
-      mpi_rank(Utilities::MPI::this_mpi_process(communicator)),
-      pcout(std::cout, mpi_rank == 0),
-      parameters(parameters),
-      mu(mu_),
-      beta(beta_),
-      div_beta(div_beta_),
-      gamma(gamma_),
-      f(f_),
-      g(g_),
-      h(h_),
-      mesh(communicator),
-      fe(parameters.degree),
-      quadrature(parameters.degree + 1),
-      quadrature_boundary(parameters.degree + 1),
-      dof_handler(mesh) {}
-
 template <int dim>
 void AdvectionDiffusionReaction<dim>::setup() {
   pcout << "===============================================\n";
@@ -130,32 +78,6 @@ void AdvectionDiffusionReaction<dim>::setup() {
     solution.reinit(locally_owned_dofs, locally_relevant_dofs, communicator);
   }
 
-  setup_matrix_free();
-}
-
-template <int dim>
-void AdvectionDiffusionReaction<dim>::setup_matrix_free() {
-  pcout << "-----------------------------------------------\n";
-  pcout << "Initializing MatrixFree data and distributed vectors\n";
-
-  typename MatrixFree<dim, double>::AdditionalData options;
-  options.tasks_parallel_scheme =
-      MatrixFree<dim, double>::AdditionalData::none;
-  options.mapping_update_flags = update_values | update_gradients |
-                                 update_JxW_values | update_quadrature_points;
-  options.mapping_update_flags_boundary_faces =
-      update_values | update_JxW_values | update_quadrature_points |
-      update_normal_vectors;
-
-  matrix_free.reinit(mapping, dof_handler, homogeneous_constraints,
-                     QGauss<1>(fe.degree + 1), options);
-  matrix_free.initialize_dof_vector(mf_solution);
-  matrix_free.initialize_dof_vector(mf_rhs);
-  matrix_free.initialize_dof_vector(mf_lifting);
-
-  mf_lifting = 0.0;
-  dirichlet_constraints.distribute(mf_lifting);
-  mf_lifting.update_ghost_values();
 }
 
 template <int dim>

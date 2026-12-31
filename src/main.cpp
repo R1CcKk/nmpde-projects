@@ -6,6 +6,7 @@
 #include <iostream>
 
 #include "AdvectionDiffusionReaction.hpp"
+#include "ADRmf.hpp"
 #include "SimulationParameters.hpp"
 
 template <int dim>

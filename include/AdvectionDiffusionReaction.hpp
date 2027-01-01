@@ -40,6 +40,7 @@
 #include <functional>
 #include <filesystem>
 #include <iostream>
+#include <string>
 #include <vector>
 
 #include "SimulationParameters.hpp"
@@ -98,8 +99,11 @@ class AdvectionDiffusionReaction {
   // System solution (matrix-based).
   void solve();
 
+  // Matrix-free solve for the default problem.
+  void solve_matrix_free();
+
   // Output.
-  void output() const;
+  void output(const std::string& filename_prefix) const;
 
   // Compute the error against a given exact solution.
   double compute_error(const dealii::VectorTools::NormType& norm_type,

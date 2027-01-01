@@ -1,5 +1,11 @@
 #include "AdvectionDiffusionReaction.hpp"
 
+#include <deal.II/lac/read_write_vector.h>
+
+#include <memory>
+
+#include "ADROperator.hpp"
+
 template <int dim>
 void AdvectionDiffusionReaction<dim>::setup() {
   pcout << "===============================================\n";
@@ -60,30 +66,24 @@ void AdvectionDiffusionReaction<dim>::setup() {
 
   pcout << "-----------------------------------------------\n";
 
-  // Initialize the linear system.
-  {
-    pcout << "Initializing the linear system\n";
-    DynamicSparsityPattern sparsity(locally_relevant_dofs);
-    DoFTools::make_sparsity_pattern(dof_handler, sparsity,
-                                    homogeneous_constraints,
-                                    /*keep_constrained_dofs=*/false);
-    SparsityTools::distribute_sparsity_pattern(
-        sparsity, locally_owned_dofs, communicator, locally_relevant_dofs);
-
-    system_matrix.reinit(locally_owned_dofs, locally_owned_dofs, sparsity,
-                         communicator);
-    system_rhs.reinit(locally_owned_dofs, communicator);
-    solution_homogeneous.reinit(locally_owned_dofs, communicator);
-    solution_owned.reinit(locally_owned_dofs, communicator);
-    solution.reinit(locally_owned_dofs, locally_relevant_dofs, communicator);
-  }
-
+  solution_owned.reinit(locally_owned_dofs, communicator);
+  solution.reinit(locally_owned_dofs, locally_relevant_dofs, communicator);
 }
 
 template <int dim>
 void AdvectionDiffusionReaction<dim>::assemble() {
   pcout << "===============================================\n";
-  pcout << "Assembling the linear system\n";
+  pcout << "Assembling the matrix-based linear system\n";
+
+  DynamicSparsityPattern sparsity(locally_relevant_dofs);
+  DoFTools::make_sparsity_pattern(dof_handler, sparsity, homogeneous_constraints,
+                                 /*keep_constrained_dofs=*/false);
+  SparsityTools::distribute_sparsity_pattern(
+      sparsity, locally_owned_dofs, communicator, locally_relevant_dofs);
+  system_matrix.reinit(locally_owned_dofs, locally_owned_dofs, sparsity,
+                       communicator);
+  system_rhs.reinit(locally_owned_dofs, communicator);
+  solution_homogeneous.reinit(locally_owned_dofs, communicator);
 
   const unsigned int dofs_per_cell = fe.dofs_per_cell;
   const unsigned int n_q = quadrature.size();
@@ -179,7 +179,7 @@ void AdvectionDiffusionReaction<dim>::assemble() {
 template <int dim>
 void AdvectionDiffusionReaction<dim>::solve() {
   pcout << "===============================================\n";
-  pcout << "Solving the linear system\n";
+  pcout << "Solving the matrix-based linear system\n";
 
   SolverControl solver_control(1000, 1e-10 * system_rhs.l2_norm());
   SolverGMRES<TrilinosWrappers::MPI::Vector> solver(solver_control);
@@ -201,7 +201,82 @@ void AdvectionDiffusionReaction<dim>::solve() {
 }
 
 template <int dim>
-void AdvectionDiffusionReaction<dim>::output() const {
+void AdvectionDiffusionReaction<dim>::solve_matrix_free() {
+  pcout << "Initializing the matrix-free operator\n";
+
+  using MatrixFreeActiveVector = LinearAlgebra::distributed::Vector<double>;
+  using VectorizedPoint = Point<dim, VectorizedArray<double>>;
+
+  typename MatrixFree<dim, double>::AdditionalData additional_data;
+  additional_data.tasks_parallel_scheme =
+      MatrixFree<dim, double>::AdditionalData::none;
+  additional_data.mapping_update_flags =
+      (update_gradients | update_JxW_values | update_quadrature_points);
+  std::shared_ptr<MatrixFree<dim, double>> mf_storage =
+      std::make_shared<MatrixFree<dim, double>>();
+  mf_storage->reinit(mapping, dof_handler, homogeneous_constraints,
+                     QGauss<1>(fe.degree + 1), additional_data);
+
+  // The coefficients of the default problem are constant.
+  const Point<dim> point;
+  const auto beta_value = beta(point);
+  Tensor<1, dim, VectorizedArray<double>> beta_vectorized;
+  for (unsigned int d = 0; d < dim; ++d) {
+    beta_vectorized[d] = beta_value[d];
+  }
+
+  ADROperator<dim, -1> mf_system_matrix;
+  mf_system_matrix.initialize(mf_storage);
+  mf_system_matrix.set_coefficients(
+      [value = mu(point)](const VectorizedPoint&) {
+        return make_vectorized_array<double>(value);
+      },
+      [beta_vectorized](const VectorizedPoint&) { return beta_vectorized; },
+      [value = div_beta(point)](const VectorizedPoint&) {
+        return make_vectorized_array<double>(value);
+      },
+      [value = gamma(point)](const VectorizedPoint&) {
+        return make_vectorized_array<double>(value);
+      });
+
+  MatrixFreeActiveVector solution_mf, system_rhs_mf;
+  mf_system_matrix.initialize_dof_vector(solution_mf);
+  mf_system_matrix.initialize_dof_vector(system_rhs_mf);
+
+  // The default problem has homogeneous Dirichlet and Neumann data.
+  pcout << "Assembling the matrix-free right-hand side\n";
+  FEEvaluation<dim, -1, 0> phi(
+      *mf_system_matrix.get_matrix_free());
+  const auto f_value = make_vectorized_array<double>(f(point));
+  for (unsigned int cell = 0; cell < mf_storage->n_cell_batches(); ++cell) {
+    phi.reinit(cell);
+    for (unsigned int q = 0; q < phi.n_q_points; ++q) {
+      phi.submit_value(f_value, q);
+    }
+    phi.integrate(EvaluationFlags::values);
+    phi.distribute_local_to_global(system_rhs_mf);
+  }
+  system_rhs_mf.compress(VectorOperation::add);
+
+  pcout << "Solving the matrix-free linear system\n";
+  mf_system_matrix.compute_diagonal();
+  SolverControl solver_control(1000, 1e-10 * system_rhs_mf.l2_norm());
+  SolverGMRES<MatrixFreeActiveVector> solver(solver_control);
+  solver.solve(mf_system_matrix, solution_mf, system_rhs_mf,
+               *mf_system_matrix.get_matrix_diagonal_inverse());
+  pcout << "  " << solver_control.last_step() << " GMRES iterations\n";
+
+  homogeneous_constraints.distribute(solution_mf);
+  LinearAlgebra::ReadWriteVector<double> rwv(
+      solution_owned.locally_owned_elements());
+  rwv.import_elements(solution_mf, VectorOperation::insert);
+  solution_owned.import_elements(rwv, VectorOperation::insert);
+  solution = solution_owned;
+}
+
+template <int dim>
+void AdvectionDiffusionReaction<dim>::output(
+    const std::string& filename_prefix) const {
   if (!parameters.write_visualization) {
     return;
   }
@@ -223,10 +298,10 @@ void AdvectionDiffusionReaction<dim>::output() const {
   data_out.add_data_vector(partitioning, "partitioning",
                            DataOut<dim>::type_cell_data);
 
-  data_out.build_patches();
+  data_out.build_patches(mapping, fe.degree);
 
   const auto filename = data_out.write_vtu_with_pvtu_record(
-      output_directory, "solution", 0, communicator);
+      output_directory, filename_prefix, 0, communicator);
   pcout << "Output written to " << output_directory << filename << '\n';
 }
 

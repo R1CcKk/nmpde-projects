@@ -25,9 +25,12 @@ void run_problem(const SimulationParameters& parameters) {
   AdvectionDiffusionReaction<dim> problem(MPI_COMM_WORLD, parameters, mu, beta,
                                           div_beta, gamma, f, g, h);
   problem.setup();
+  problem.solve_matrix_free();
+  problem.output("solution_mf");
+
   problem.assemble();
   problem.solve();
-  problem.output();
+  problem.output("solution_mb");
 }
 
 int main(int argc, char* argv[]) {

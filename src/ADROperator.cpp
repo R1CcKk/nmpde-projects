@@ -139,9 +139,11 @@ void ADROperator<dim, fe_degree, Number>::local_apply_cell(
   fe_values.integrate(EvaluationFlags::values | EvaluationFlags::gradients);
 }
 
+template class ADROperator<2, -1, double>;
 template class ADROperator<2, 1, double>;
 template class ADROperator<2, 2, double>;
 template class ADROperator<2, 3, double>;
+template class ADROperator<3, -1, double>;
 template class ADROperator<3, 1, double>;
 template class ADROperator<3, 2, double>;
 template class ADROperator<3, 3, double>;
